@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class EvChargingApplicationTests {
 
     private static final Path REFERENCE = Path.of("docs/db/reference");
-    private static final String POSTGRES = "postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e";
+    static final String POSTGRES = "postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e";
     private static final String HISTORY = "select * from public.flyway_schema_history order by installed_rank";
 
     @Test
@@ -66,7 +66,12 @@ class EvChargingApplicationTests {
     }
 
     private ConfigurableApplicationContext boot(PostgreSQLContainer postgres) {
+        return boot(postgres, Path.of("target", "test-mail"));
+    }
+
+    static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox) {
         return EvChargingApplication.start("--spring.profiles.active=test", "--server.port=0",
+                "--evcharge.mail-directory=" + inbox,
                 "--spring.datasource.url=" + postgres.getJdbcUrl(),
                 "--spring.datasource.username=" + postgres.getUsername(),
                 "--spring.datasource.password=" + postgres.getPassword(),

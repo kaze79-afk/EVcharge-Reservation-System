@@ -39,6 +39,7 @@ build/
 *.dump
 *.log
 __pycache__/
+/.dev-mail/
 
 # Local instructions, supplied audit inputs and archives
 /AGENTS.md
