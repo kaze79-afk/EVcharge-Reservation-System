@@ -1,0 +1,4 @@
+/mvnw text eol=lf
+*.cmd text eol=crlf
+/docs/db/reference/* text eol=lf
+/src/main/resources/db/migration/*.sql text eol=lf
