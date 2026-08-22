@@ -1,5 +1,7 @@
 package evcharging.EV_CHARGING.identity;
 
+import evcharging.EV_CHARGING.request.ApiError;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -86,7 +88,7 @@ class IdentityController {
         var grant = sessions.refresh(token);
         if (grant.isEmpty()) {
             cookie(response, "", Duration.ZERO);
-            throw new IdentityError.Failure(IdentityError.UNAUTHENTICATED);
+            throw new ApiError.Failure(ApiError.UNAUTHENTICATED);
         }
         return deliver(grant.get(), response);
     }

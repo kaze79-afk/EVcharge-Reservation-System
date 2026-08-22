@@ -1,5 +1,7 @@
 package evcharging.EV_CHARGING.identity;
 
+import evcharging.EV_CHARGING.request.ApiError;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -30,7 +32,7 @@ class Sessions {
     @Transactional
     public Grant login(long userId) {
         if (!lockAccount(userId) || !hasRole(userId)) {
-            throw new IdentityError.Failure(IdentityError.UNAUTHENTICATED);
+            throw new ApiError.Failure(ApiError.UNAUTHENTICATED);
         }
         return issue(userId, UUID.randomUUID(), null);
     }

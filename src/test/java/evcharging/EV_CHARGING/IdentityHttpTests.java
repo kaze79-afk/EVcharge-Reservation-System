@@ -208,6 +208,12 @@ class IdentityHttpTests {
         var invalid = post("register/driver", json.writeValueAsString(input), null);
         assertThat(invalid.statusCode()).isEqualTo(400);
         assertThat(invalid.body()).contains("INVALID_REQUEST", "correlationId").doesNotContain("password", "ADMIN");
+        assertThat(invalid.headers().firstValue("X-Correlation-ID"))
+                .contains(json.readTree(invalid.body()).get("correlationId").asString());
+        var denied = send(request("/me").header("X-Correlation-ID", "untrusted").GET());
+        assertThat(denied.statusCode()).isEqualTo(401);
+        var correlation = UUID.fromString(denied.headers().firstValue("X-Correlation-ID").orElseThrow());
+        assertThat(json.readTree(denied.body()).get("correlationId").asString()).isEqualTo(correlation.toString());
         assertThat(post("register/owner", "{}", null).statusCode()).isEqualTo(400);
         assertThat(register("admin@example.test", "admin").statusCode()).isIn(401, 403);
         assertThat(send(request("/me").GET()).statusCode()).isEqualTo(401);

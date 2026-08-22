@@ -1,5 +1,7 @@
 package evcharging.EV_CHARGING.identity;
 
+import evcharging.EV_CHARGING.request.ApiError;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,7 +32,7 @@ class DevelopmentMailbox implements VerificationMail {
             Files.writeString(directory.resolve(UUID.randomUUID() + ".txt"),
                     email + "\n" + proof + "\n", StandardOpenOption.CREATE_NEW);
         } catch (IOException failure) {
-            throw new IdentityError.Failure(IdentityError.UNAVAILABLE);
+            throw new ApiError.Failure(ApiError.UNAVAILABLE);
         }
     }
 }

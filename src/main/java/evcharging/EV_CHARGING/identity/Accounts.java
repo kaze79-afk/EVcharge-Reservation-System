@@ -8,7 +8,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import static evcharging.EV_CHARGING.identity.IdentityError.*;
+import static evcharging.EV_CHARGING.request.ApiError.*;
 
 @Service
 class Accounts {

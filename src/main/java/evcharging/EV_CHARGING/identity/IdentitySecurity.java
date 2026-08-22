@@ -1,5 +1,7 @@
 package evcharging.EV_CHARGING.identity;
 
+import evcharging.EV_CHARGING.request.ApiError;
+
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
@@ -94,10 +96,10 @@ class IdentitySecurity {
                 .requestCache(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
                 .exceptionHandling(errors -> errors
-                        .authenticationEntryPoint((req, res, ex) -> IdentityError.UNAUTHENTICATED.write(res, json))
+                        .authenticationEntryPoint((req, res, ex) -> ApiError.UNAUTHENTICATED.write(req, res, json))
                         .accessDeniedHandler((req, res, ex) -> {
-                            var error = ex instanceof CsrfException ? IdentityError.CSRF : IdentityError.FORBIDDEN;
-                            error.write(res, json);
+                            var error = ex instanceof CsrfException ? ApiError.CSRF : ApiError.FORBIDDEN;
+                            error.write(req, res, json);
                         }));
     }
 
@@ -124,7 +126,7 @@ class IdentitySecurity {
                 .authorizeHttpRequests(routes -> routes.requestMatchers(HttpMethod.GET, "/api/me")
                         .authenticated().anyRequest().denyAll())
                 .oauth2ResourceServer(resource -> resource
-                        .authenticationEntryPoint((req, res, ex) -> IdentityError.UNAUTHENTICATED.write(res, json))
+                        .authenticationEntryPoint((req, res, ex) -> ApiError.UNAUTHENTICATED.write(req, res, json))
                         .jwt(config -> config.jwtAuthenticationConverter(jwt -> {
                             Actor actor = access.current(Long.parseLong(jwt.getSubject()));
                             var authorities = actor.roles().stream()
