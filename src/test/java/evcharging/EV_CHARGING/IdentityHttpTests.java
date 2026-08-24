@@ -106,6 +106,24 @@ class IdentityHttpTests {
     }
 
     @Test
+    void authenticationDatabaseFailureUsesSafeCorrelatedError() throws Exception {
+        String token = access(signedIn("db-error@example.test", "driver"));
+        // Simulate an unavailable role lookup only in this suite's disposable database.
+        db.execute("alter table ev_mvp.user_role rename to unavailable_role");
+        try {
+            var response = me(token);
+            assertThat(response.statusCode()).isEqualTo(500);
+            assertThat(response.body()).doesNotContain("user_role", "SQL", token);
+            var error = json.readTree(response.body());
+            assertThat(error.get("code").asString()).isEqualTo("INTERNAL_ERROR");
+            assertThat(response.headers().firstValue("X-Correlation-ID"))
+                    .contains(error.get("correlationId").asString());
+        } finally {
+            db.execute("alter table ev_mvp.unavailable_role rename to user_role");
+        }
+    }
+
+    @Test
     void normalizedDuplicate() throws Exception {
         assertThat(register("  Alice@example.test  ", "driver").statusCode()).isEqualTo(201);
         assertThat(register("alice@EXAMPLE.test", "owner").statusCode()).isEqualTo(409);

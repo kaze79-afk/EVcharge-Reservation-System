@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -134,6 +135,65 @@ class ReplaySafeCommandsTests {
     }
 
     @Test
+    void waitingDuplicateTakesOverAfterRollback() throws Exception {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var winner = new CompletableFuture<Result<Item>>();
+            assertThatThrownBy(() -> commands.execute(driver, CREATE, ids, INPUT, () -> insert(driver), id -> {
+                winner.completeAsync(() -> submit(driver, CREATE, INPUT), pool);
+                awaitWaiter(db.queryForObject("select pg_backend_pid()", Integer.class));
+                throw new ApiError.Failure(ApiError.CONFLICT);
+            })).isInstanceOf(ApiError.Failure.class).hasMessage("CONFLICT");
+            var created = winner.get(10, TimeUnit.SECONDS);
+            assertThat(created.replayed()).isFalse();
+            assertThat(created.status()).isEqualTo(201);
+            assertThat(submit(driver, CREATE, INPUT).body()).isEqualTo(created.body());
+            assertCounts(1);
+        }
+    }
+
+    @Test
+    void revocationWhileWaitingPreventsMutation() throws Exception {
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var denied = context.getBean(TransactionTemplate.class).execute(status -> {
+                db.update("delete from ev_mvp.user_role where user_id=?", driver.id());
+                var pending = pool.submit(() -> commands.execute(driver, CREATE, ids, INPUT,
+                        () -> { throw new AssertionError("Mutation ran after revocation"); },
+                        id -> read(driver, id)));
+                awaitWaiter(db.queryForObject("select pg_backend_pid()", Integer.class));
+                return pending;
+            });
+            assertThatThrownBy(() -> denied.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(AccessDeniedException.class);
+            assertCounts(0);
+        }
+    }
+
+    private void awaitWaiter(int backend) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean waiting;
+        do {
+            waiting = db.queryForObject("""
+                    select exists(select from pg_stat_activity where datname=current_database()
+                      and ? = any(pg_blocking_pids(pid)))
+                    """, Boolean.class, backend);
+        } while (!waiting && System.nanoTime() < deadline);
+        assertThat(waiting).as("second connection blocked on the transaction").isTrue();
+    }
+
+    @Test
+    void disabledAccountCannotRecoverPrivateResultOrClaimAnotherKey() {
+        submit(driver, CREATE, INPUT);
+        db.update("update ev_mvp.app_user set disabled_at=now() where id=?", driver.id());
+        for (var delivery : List.of(ids, new RequestIds(UUID.randomUUID(), UUID.randomUUID()))) {
+            assertThatThrownBy(() -> commands.execute(driver, CREATE, delivery, INPUT,
+                    () -> { throw new AssertionError("Disabled actor reached mutation"); },
+                    id -> { throw new AssertionError("Disabled actor reached reader"); }))
+                    .isInstanceOf(AccessDeniedException.class);
+        }
+        assertCounts(1);
+    }
+
+    @Test
     void concurrentDuplicateWaitsForCommit() throws Exception {
         var claimed = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -154,15 +214,7 @@ class ReplaySafeCommandsTests {
             assertThat(claimed.await(5, TimeUnit.SECONDS)).isTrue();
             var second = pool.submit(() -> submit(driver, CREATE, INPUT));
             try {
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                boolean waiting;
-                do {
-                    waiting = db.queryForObject("""
-                            select exists(select from pg_stat_activity where datname=current_database()
-                              and ? = any(pg_blocking_pids(pid)))
-                            """, Boolean.class, backend.get());
-                } while (!waiting && System.nanoTime() < deadline);
-                assertThat(waiting).as("second connection blocked on the claim").isTrue();
+                awaitWaiter(backend.get());
                 assertCounts(0);
             } finally {
                 release.countDown();

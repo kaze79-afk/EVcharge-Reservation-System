@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -32,7 +33,7 @@ class RequestContractTests {
     }
 
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new Fixture())
-            .setControllerAdvice(new ApiAdvice()).addFilters(new CorrelationFilter()).build();
+            .setControllerAdvice(new ApiAdvice()).addFilters(new CorrelationFilter(new JsonMapper())).build();
 
     @Test
     void requiresExactlyOneCanonicalUuid() throws Exception {
