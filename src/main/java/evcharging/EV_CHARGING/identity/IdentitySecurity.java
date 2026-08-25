@@ -124,7 +124,14 @@ class IdentitySecurity {
     SecurityFilterChain api(HttpSecurity http, JsonMapper json, ActorAccess access) throws Exception {
         return defaults(http, json).csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(routes -> routes.requestMatchers(HttpMethod.GET, "/api/me")
-                        .authenticated().anyRequest().denyAll())
+                        .authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/owner/stations",
+                                "/api/owner/stations/*/chargers").hasRole("STATION_OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/owner/stations/*",
+                                "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
+                        .requestMatchers(HttpMethod.PUT, "/api/owner/stations/*",
+                                "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
+                        .anyRequest().denyAll())
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint((req, res, ex) -> ApiError.UNAUTHENTICATED.write(req, res, json))
                         .jwt(config -> config.jwtAuthenticationConverter(jwt -> {

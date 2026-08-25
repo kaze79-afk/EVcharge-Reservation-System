@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import tools.jackson.databind.json.JsonMapper;
 
 public enum ApiError {
+    STALE_VERSION(409, "Reload the latest configuration before editing."),
+    DUPLICATE_CODE(409, "This physical code already exists at the station."),
     INVALID_KEY(400, "Supply one UUID in the Idempotency-Key header."),
     KEY_REUSED(409, "Use a new key for a changed request."),
     CONFLICT(409, "Refresh the resource before trying a new action."),
@@ -60,7 +62,8 @@ public enum ApiError {
 
 @RestControllerAdvice
 class ApiAdvice {
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiError.Body> invalid(HttpServletRequest request) {
         return ResponseEntity.badRequest().body(ApiError.INVALID_REQUEST.body(request));
     }
