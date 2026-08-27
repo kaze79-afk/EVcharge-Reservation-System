@@ -40,10 +40,8 @@ class EvChargingApplicationTests {
                 assertThat(TimeZone.getDefault().getID()).isEqualTo("Asia/Kolkata");
                 var db = new JdbcTemplate(first.getBean(DataSource.class));
                 history = db.queryForList(HISTORY);
-                assertThat(history).singleElement().satisfies(row -> {
-                    assertThat(row.get("version")).isEqualTo("1");
-                    assertThat(row.get("success")).isEqualTo(true);
-                });
+                assertThat(history).extracting(row -> row.get("version")).containsExactly("1", "2");
+                assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
             }
             try (var second = boot(postgres)) {
                 second.getBean(Flyway.class).validate();
@@ -70,7 +68,12 @@ class EvChargingApplicationTests {
     }
 
     static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox) {
+        return boot(postgres, inbox, "0 * * * * *");
+    }
+
+    static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox, String cron) {
         return EvChargingApplication.start("--spring.profiles.active=test", "--server.port=0",
+                "--evcharge.calendar.cron=" + cron,
                 "--evcharge.mail-directory=" + inbox,
                 "--spring.datasource.url=" + postgres.getJdbcUrl(),
                 "--spring.datasource.username=" + postgres.getUsername(),
@@ -89,8 +92,14 @@ class EvChargingApplicationTests {
         }
         var expected = inventory(new JdbcTemplate(source));
         assertThat(expected).containsEntry("table", 18L).containsEntry("view", 1L);
-        assertThat(inventory(migrated)).isEqualTo(expected);
-        System.out.println("Verified ev_mvp inventory " + expected);
+        var upgraded = new java.util.HashMap<>(expected);
+        upgraded.put("functions", (Long) expected.get("functions") + 1);
+        assertThat(inventory(migrated)).isEqualTo(upgraded);
+        assertThat(migrated.queryForObject("""
+                select to_regprocedure('ev_mvp.interval_options(bigint,timestamptz,timestamptz,timestamptz)')
+                       is not null
+                """, Boolean.class)).isTrue();
+        System.out.println("Verified ev_mvp inventory " + upgraded);
     }
 
     private Map<String, Object> inventory(JdbcTemplate db) {

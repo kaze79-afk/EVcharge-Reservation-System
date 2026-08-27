@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import evcharging.EV_CHARGING.identity.Actor;
+import evcharging.EV_CHARGING.inventory.CalendarStore;
 import evcharging.EV_CHARGING.request.CommandInput;
 import evcharging.EV_CHARGING.request.ReplaySafeCommands;
 import evcharging.EV_CHARGING.request.ReplaySafeCommands.Operation;
@@ -20,6 +21,8 @@ import static evcharging.EV_CHARGING.request.ApiError.*;
 @Service
 class StationService {
     private static final String OWNER = "STATION_OWNER";
+    private static final Operation ACTIVATE_SITE = new Operation("ACTIVATE_STATION", OWNER, "STATION", 200);
+    private static final Operation ACTIVATE_UNIT = new Operation("ACTIVATE_CHARGER", OWNER, "CHARGER", 200);
     private static final Operation CREATE_SITE = new Operation("CREATE_STATION", OWNER, "STATION", 201);
     private static final Operation EDIT_SITE = new Operation("EDIT_STATION", OWNER, "STATION", 200);
     private static final Operation CREATE_UNIT = new Operation("CREATE_CHARGER", OWNER, "CHARGER", 201);
@@ -34,9 +37,40 @@ class StationService {
     private final StationRepository repository;
     private final ReplaySafeCommands commands;
 
-    StationService(StationRepository repository, ReplaySafeCommands commands) {
+    private final CalendarStore calendar;
+
+    StationService(StationRepository repository, ReplaySafeCommands commands, CalendarStore calendar) {
         this.repository = repository;
         this.commands = commands;
+        this.calendar = calendar;
+    }
+
+    Result<Station> activateStation(Actor actor, RequestIds ids, long id, long version) {
+        var input = new CommandInput("/api/owner/stations/" + id + "/activate", Map.of("version", version));
+        return commands.execute(actor, ACTIVATE_SITE, ids, input, () -> {
+            repository.lockStation(actor.id(), id, true);
+            Station current = station(actor, id);
+            if (current.version() != version) throw new Failure(STALE_VERSION);
+            if (!current.state().equals("DRAFT")) throw new Failure(CONFLICT);
+            repository.activateStation(id);
+            return id;
+        }, saved -> station(actor, saved));
+    }
+
+    Result<Charger> activateCharger(Actor actor, RequestIds ids, long station, long id, long version) {
+        String target = "/api/owner/stations/" + station + "/chargers/" + id + "/activate";
+        return commands.execute(actor, ACTIVATE_UNIT, ids, new CommandInput(target, Map.of("version", version)), () -> {
+            String parent = repository.lockStation(actor.id(), station, false);
+            repository.lockCharger(station, id);
+            Charger current = charger(actor, station, id);
+            if (current.version() != version) throw new Failure(STALE_VERSION);
+            if (!parent.equals("ACTIVE") || !current.state().equals("DRAFT") || current.ticks().isEmpty()) {
+                throw new Failure(CONFLICT);
+            }
+            calendar.prepare(id);
+            repository.activateCharger(id);
+            return id;
+        }, saved -> charger(actor, station, saved));
     }
 
     Station station(Actor actor, long id) {

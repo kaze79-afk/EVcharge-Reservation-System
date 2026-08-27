@@ -26,6 +26,8 @@ final class StationInputs {
         }
     }
 
+    record Activation(@NotNull @PositiveOrZero @JsonDeserialize(using = WholeNumber.class) Long version) {}
+
     record Site(@NotBlank String name, @NotBlank String address, @NotBlank String locality,
                 @NotBlank String city, @NotNull @Pattern(regexp = "[1-9][0-9]{5}") String pinCode,
                 @NotNull @Pattern(regexp = "[+]?[0-9]{7,15}") String supportPhone,

@@ -3,6 +3,7 @@ package evcharging.EV_CHARGING.stations;
 import evcharging.EV_CHARGING.identity.Actor;
 import evcharging.EV_CHARGING.request.ReplaySafeCommands.Result;
 import evcharging.EV_CHARGING.request.RequestIds;
+import evcharging.EV_CHARGING.stations.StationInputs.Activation;
 import evcharging.EV_CHARGING.stations.StationInputs.Site;
 import evcharging.EV_CHARGING.stations.StationInputs.Unit;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +19,19 @@ class StationController {
 
     StationController(StationService service) {
         this.service = service;
+    }
+
+    @PostMapping("/{station}/activate")
+    ResponseEntity<?> activateStation(@AuthenticationPrincipal Actor actor, @PathVariable long station,
+                                      @Valid @RequestBody Activation body, HttpServletRequest request) {
+        return response(service.activateStation(actor, RequestIds.from(request), station, body.version()));
+    }
+
+    @PostMapping("/{station}/chargers/{charger}/activate")
+    ResponseEntity<?> activateCharger(@AuthenticationPrincipal Actor actor, @PathVariable long station,
+                                      @PathVariable long charger, @Valid @RequestBody Activation body,
+                                      HttpServletRequest request) {
+        return response(service.activateCharger(actor, RequestIds.from(request), station, charger, body.version()));
     }
 
     @GetMapping("/{station}")

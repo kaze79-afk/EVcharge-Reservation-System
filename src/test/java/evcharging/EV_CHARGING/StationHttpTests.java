@@ -242,4 +242,29 @@ class StationHttpTests {
             assertThat(persisted.get("ticks").toString()).isEqualTo(a.statusCode() == 200 ? "[12]" : "[35]");
         }
     }
+
+    @Test
+    void activationRequiresOwnerVersionAndHours() throws Exception {
+        String site = site();
+        String charger = create(site);
+        String activate = "/activate";
+        String body = "{\"version\":0}";
+        call(owner, "POST", charger + activate, body, 409);
+        call(token("STATION_OWNER"), "POST", site + activate, body, 403);
+        var station = call(owner, "POST", site + activate, body, 200);
+        assertThat(station.get("version").asLong()).isOne();
+        assertThat(station.get("state").asString()).isEqualTo("ACTIVE");
+        call(token("STATION_OWNER"), "POST", charger + activate, body, 403);
+        call(owner, "POST", charger + activate, "{\"version\":1}", 409);
+        call(owner, "POST", charger + activate, "{}", 400);
+        UUID key = UUID.randomUUID();
+        var active = send(owner, "POST", charger + activate, body, 200, key);
+        assertThat(active.get("state").asString()).isEqualTo("ACTIVE");
+        assertThat(active.get("version").asLong()).isOne();
+        assertThat(send(owner, "POST", charger + activate, body, 200, key)).isEqualTo(active);
+        assertThat(db.queryForObject("select count(*) from ev_mvp.availability_interval where charger_id=?",
+                Integer.class, Long.parseLong(active.get("id").asString()))).isEqualTo(384);
+        var empty = call(owner, "POST", site + "/chargers", UNIT.replace("47,0", "").replace("B1", "B2"), 201);
+        call(owner, "POST", site + "/chargers/" + empty.get("id").asString() + activate, body, 409);
+    }
 }

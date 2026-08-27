@@ -20,6 +20,14 @@ class StationRepository {
         this.db = db;
     }
 
+    void activateStation(long id) {
+        db.sql("update ev_mvp.station set state='ACTIVE', version=version+1 where id=?").param(id).update();
+    }
+
+    void activateCharger(long id) {
+        db.sql("update ev_mvp.charger set state='ACTIVE', version=version+1 where id=?").param(id).update();
+    }
+
     Station station(long owner, long id) {
         return db.sql("""
                 select id::text, name, address, locality, city, pin_code, support_phone, zone, state, version

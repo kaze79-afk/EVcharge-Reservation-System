@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import tools.jackson.databind.json.JsonMapper;
 
 public enum ApiError {
+    NOT_FOUND(404, "This resource is not available."),
     STALE_VERSION(409, "Reload the latest configuration before editing."),
     DUPLICATE_CODE(409, "This physical code already exists at the station."),
     INVALID_KEY(400, "Supply one UUID in the Idempotency-Key header."),

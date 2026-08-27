@@ -125,7 +125,11 @@ class IdentitySecurity {
         return defaults(http, json).csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(routes -> routes.requestMatchers(HttpMethod.GET, "/api/me")
                         .authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/stations", "/api/stations/*",
+                                "/api/stations/*/chargers/*/intervals",
+                                "/api/stations/*/chargers/*/intervals/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/owner/stations",
+                                "/api/owner/stations/*/activate", "/api/owner/stations/*/chargers/*/activate",
                                 "/api/owner/stations/*/chargers").hasRole("STATION_OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/owner/stations/*",
                                 "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
