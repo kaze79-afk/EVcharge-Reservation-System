@@ -72,7 +72,12 @@ class EvChargingApplicationTests {
     }
 
     static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox, String cron) {
+        return boot(postgres, inbox, cron, "*/15 * * * * *");
+    }
+
+    static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox, String cron, String expiryCron) {
         return EvChargingApplication.start("--spring.profiles.active=test", "--server.port=0",
+                "--evcharge.expiry.cron=" + expiryCron,
                 "--evcharge.calendar.cron=" + cron,
                 "--evcharge.mail-directory=" + inbox,
                 "--spring.datasource.url=" + postgres.getJdbcUrl(),

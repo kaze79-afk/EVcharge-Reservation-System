@@ -5,26 +5,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import evcharging.EV_CHARGING.request.WholeNumber;
 import jakarta.validation.constraints.*;
-import tools.jackson.core.JsonParser;
-import tools.jackson.core.JsonToken;
-import tools.jackson.databind.DeserializationContext;
-import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 final class StationInputs {
     private StationInputs() {}
-
-    // Reject fractions before Jackson can truncate a price, tick or edit version.
-    static class WholeNumber extends ValueDeserializer<Long> {
-        @Override
-        public Long deserialize(JsonParser parser, DeserializationContext context) {
-            if (!parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
-                return context.reportInputMismatch(Long.class, "Expected an integer");
-            }
-            return parser.getLongValue();
-        }
-    }
 
     record Activation(@NotNull @PositiveOrZero @JsonDeserialize(using = WholeNumber.class) Long version) {}
 

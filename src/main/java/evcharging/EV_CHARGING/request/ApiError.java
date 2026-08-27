@@ -3,6 +3,7 @@ package evcharging.EV_CHARGING.request;
 import java.io.IOException;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.dao.DataAccessException;
@@ -15,6 +16,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import tools.jackson.databind.json.JsonMapper;
 
 public enum ApiError {
+    QUOTE_CHANGED(409, "Review the new terms before starting another checkout."),
+    GROUP_UNAVAILABLE(409, "Refresh availability and select a consecutive group on one charger."),
+    CHECKOUT_EXPIRED(409, "This checkout has expired."),
+    CHECKOUT_ENDED(409, "This checkout can no longer be withdrawn."),
+    TOTAL_OVERFLOW(400, "The group fee exceeds the supported amount."),
     NOT_FOUND(404, "This resource is not available."),
     STALE_VERSION(409, "Reload the latest configuration before editing."),
     DUPLICATE_CODE(409, "This physical code already exists at the station."),
@@ -39,10 +45,13 @@ public enum ApiError {
         this.message = message;
     }
 
-    record Body(String code, String message, UUID correlationId) {}
+    public interface Recovery {}
+
+    record Body(String code, String message, UUID correlationId,
+                @JsonInclude(JsonInclude.Include.NON_NULL) Recovery recovery) {}
 
     Body body(HttpServletRequest request) {
-        return new Body(name(), message, CorrelationFilter.id(request));
+        return new Body(name(), message, CorrelationFilter.id(request), null);
     }
 
     public void write(HttpServletRequest request, HttpServletResponse response, JsonMapper json) throws IOException {
@@ -53,10 +62,16 @@ public enum ApiError {
 
     public static class Failure extends RuntimeException {
         final ApiError error;
+        final Recovery recovery;
 
         public Failure(ApiError error) {
+            this(error, null);
+        }
+
+        public Failure(ApiError error, Recovery recovery) {
             super(error.name());
             this.error = error;
+            this.recovery = recovery;
         }
     }
 }
@@ -71,7 +86,9 @@ class ApiAdvice {
 
     @ExceptionHandler(ApiError.Failure.class)
     ResponseEntity<ApiError.Body> failure(ApiError.Failure failure, HttpServletRequest request) {
-        return ResponseEntity.status(failure.error.status).body(failure.error.body(request));
+        var error = failure.error;
+        return ResponseEntity.status(error.status).body(new ApiError.Body(
+                error.name(), error.message, CorrelationFilter.id(request), failure.recovery));
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})
