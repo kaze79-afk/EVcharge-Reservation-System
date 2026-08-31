@@ -286,6 +286,7 @@ class CheckoutHttpTests {
         UUID holdKey = UUID.randomUUID();
         var original = expect(request(driver, "", holdKey, body(group)), 201);
         String path = "/" + original.get("reservationId").asString();
+        expect(request(driver, path + "/pay", UUID.randomUUID(), ""), 403);
         expect(request(other, path, null, null), 404);
         expect(request(other, path + "/withdraw", UUID.randomUUID(), ""), 404);
         expect(request(driver, path + "/withdraw", UUID.randomUUID(), "{\"state\":\"CONVERTED\"}"), 400);
