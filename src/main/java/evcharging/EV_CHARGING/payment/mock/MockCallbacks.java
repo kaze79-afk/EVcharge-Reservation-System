@@ -1,6 +1,7 @@
 package evcharging.EV_CHARGING.payment.mock;
 
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -30,10 +31,19 @@ public class MockCallbacks {
     void publish(String type, Object evidence) {
         var event = new Event(UUID.randomUUID(), "evcharge-mock", Instant.now(), type, evidence);
         String body = json.writeValueAsString(event);
+        events.publishEvent(new SignedCallback(body, HexFormat.of().formatHex(signature(body.getBytes(UTF_8)))));
+    }
+
+    public boolean authentic(byte[] body, String supplied) {
+        return supplied != null && supplied.matches("[0-9a-f]{64}")
+                && MessageDigest.isEqual(signature(body), HexFormat.of().parseHex(supplied));
+    }
+
+    private byte[] signature(byte[] body) {
         try {
             Mac mac = Mac.getInstance(key.getAlgorithm());
             mac.init(key);
-            events.publishEvent(new SignedCallback(body, HexFormat.of().formatHex(mac.doFinal(body.getBytes(UTF_8)))));
+            return mac.doFinal(body);
         } catch (GeneralSecurityException failure) {
             throw new IllegalStateException("Mock signing unavailable", failure);
         }

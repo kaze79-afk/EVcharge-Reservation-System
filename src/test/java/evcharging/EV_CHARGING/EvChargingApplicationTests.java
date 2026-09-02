@@ -75,8 +75,10 @@ class EvChargingApplicationTests {
         return boot(postgres, inbox, cron, "*/15 * * * * *");
     }
 
-    static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox, String cron, String expiryCron) {
-        return EvChargingApplication.start("--spring.profiles.active=test", "--server.port=0",
+    static ConfigurableApplicationContext boot(PostgreSQLContainer postgres, Path inbox, String cron, String expiryCron,
+                                               String... options) {
+        var args = new java.util.ArrayList<>(List.of("--spring.profiles.active=test", "--server.port=0",
+                "--evcharge.payment.cron=-",
                 "--evcharge.expiry.cron=" + expiryCron,
                 "--evcharge.calendar.cron=" + cron,
                 "--evcharge.mail-directory=" + inbox,
@@ -85,7 +87,9 @@ class EvChargingApplicationTests {
                 "--spring.datasource.password=" + postgres.getPassword(),
                 "--spring.flyway.url=" + postgres.getJdbcUrl(),
                 "--spring.flyway.user=" + postgres.getUsername(),
-                "--spring.flyway.password=" + postgres.getPassword());
+                "--spring.flyway.password=" + postgres.getPassword()));
+        args.addAll(List.of(options));
+        return EvChargingApplication.start(args.toArray(String[]::new));
     }
 
     private void compareReference(PostgreSQLContainer postgres, JdbcTemplate migrated) throws Exception {

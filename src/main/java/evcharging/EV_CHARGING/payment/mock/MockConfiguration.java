@@ -19,14 +19,18 @@ import tools.jackson.databind.json.JsonMapper;
 @Profile({"local", "test"})
 class MockConfiguration {
     @Bean
-    MockGateway mockGateway(DataSource source, JdbcClient db, CommandTransactions transactions,
-                            ApplicationEventPublisher events, JsonMapper json,
-                            @Value("${evcharge.mock.key:}") String key,
-                            @Value("${evcharge.mock.mode:CAPTURE}") MockGateway.Mode mode) {
+    MockCallbacks mockCallbacks(ApplicationEventPublisher events, JsonMapper json,
+                                @Value("${evcharge.mock.key:}") String key) {
         byte[] secret = key.isBlank() ? new SecureRandom().generateSeed(32) : Base64.getDecoder().decode(key);
         if (secret.length < 32) throw new IllegalStateException("Mock key requires at least 32 bytes");
+        return new MockCallbacks(json, events, secret);
+    }
+
+    @Bean
+    MockGateway mockGateway(DataSource source, JdbcClient db, CommandTransactions transactions,
+                            MockCallbacks callbacks, @Value("${evcharge.mock.mode:CAPTURE}") MockGateway.Mode mode) {
         Flyway.configure().dataSource(source).defaultSchema("ev_mock").schemas("ev_mock")
                 .locations("classpath:db/mock").cleanDisabled(true).baselineOnMigrate(false).load().migrate();
-        return new MockGateway(db, transactions, new MockCallbacks(json, events, secret), mode);
+        return new MockGateway(db, transactions, callbacks, mode);
     }
 }

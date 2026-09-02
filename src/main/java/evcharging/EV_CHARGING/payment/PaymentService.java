@@ -26,14 +26,16 @@ public class PaymentService {
     private final ActorAccess access;
     private final PaymentOrders orders;
     private final Gateway gateway;
+    private final PaymentResults results;
 
     PaymentService(ReplaySafeCommands commands, CommandTransactions transactions, ActorAccess access,
-                   PaymentOrders orders, Gateway gateway) {
+                   PaymentOrders orders, Gateway gateway, PaymentResults results) {
         this.commands = commands;
         this.transactions = transactions;
         this.access = access;
         this.orders = orders;
         this.gateway = gateway;
+        this.results = results;
     }
 
     public Order pay(Actor actor, RequestIds ids, long reservation) {
@@ -66,8 +68,13 @@ public class PaymentService {
             try {
                 gateway.pay(current.order().charge());
             } catch (Gateway.Uncertain lostReply) {
-                // The committed order remains due for lookup. Never retry a charge on a timeout.
+                results.uncertain(current.order().charge().merchantRef());
             }
+            // A synchronous callback may already have settled the order.
+            return transactions.execute(() -> {
+                access.lockRole(actor, "DRIVER");
+                return orders.read(actor.id(), order.id());
+            });
         }
         return current.order();
     }
