@@ -374,6 +374,51 @@ class PaymentTests {
     }
 
     @Test
+    void differentReferencesRaceForOneOrder() throws Exception {
+        var outcomes = race(() -> {
+            try {
+                return gateway.pay(new Gateway.Charge(UUID.randomUUID(), 100005, 150, "INR")).charge().merchantRef();
+            } catch (Gateway.Rejected duplicate) {
+                return new UUID(0, 0);
+            }
+        });
+        assertThat(outcomes.stream().filter(ref -> ref.equals(new UUID(0, 0))).count()).isOne();
+        assertThat(db.queryForObject("select count(*) from ev_mock.payment where order_id=100005",
+                Integer.class)).isOne();
+        UUID winner = outcomes.stream().filter(ref -> !ref.equals(new UUID(0, 0))).findFirst().orElseThrow();
+        assertThat(gateway.lookup(winner).orElseThrow().charge().amountPaise()).isEqualTo(150);
+    }
+
+    @Test
+    void fullyRefundedPaymentStillReplaysOriginalRefund() {
+        var payment = gateway.pay(new Gateway.Charge(UUID.randomUUID(), 100006, Long.MAX_VALUE, "INR"));
+        var request = new Gateway.ReturnRequest(UUID.randomUUID(), payment.paymentId(), Long.MAX_VALUE, "INR");
+        var refund = gateway.refund(request);
+        assertThat(gateway.refund(request)).isEqualTo(refund);
+        assertThat(gateway.lookupRefund(request.merchantRef())).contains(refund);
+        assertThatThrownBy(() -> gateway.refund(new Gateway.ReturnRequest(
+                UUID.randomUUID(), payment.paymentId(), 1, "INR"))).isInstanceOf(Gateway.Rejected.class);
+        assertThat(db.queryForObject("select sum(amount_paise) from ev_mock.refund where payment_id=?",
+                java.math.BigDecimal.class, payment.paymentId())).isEqualByComparingTo(
+                        java.math.BigDecimal.valueOf(Long.MAX_VALUE));
+    }
+
+    @Test
+    void gatewayRejectsAmbientApplicationTransactionWithoutEffect() {
+        var charge = new Gateway.Charge(UUID.randomUUID(), 100007, 150, "INR");
+        var transactions = context.getBean(CommandTransactions.class);
+        assertThatThrownBy(() -> transactions.execute(() -> gateway.pay(charge)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(gateway.lookup(charge.merchantRef())).isEmpty();
+        var payment = gateway.pay(charge);
+        var request = new Gateway.ReturnRequest(UUID.randomUUID(), payment.paymentId(), 50, "INR");
+        assertThatThrownBy(() -> transactions.execute(() -> gateway.refund(request)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(gateway.lookupRefund(request.merchantRef())).isEmpty();
+        assertThat(gateway.lookup(charge.merchantRef())).contains(payment);
+    }
+
+    @Test
     void rejectsChangedPaymentAndRefundTerms() throws Exception {
         var ref = UUID.randomUUID();
         var input = new Gateway.Charge(ref, 100003, 100, "INR");
