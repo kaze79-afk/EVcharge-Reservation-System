@@ -20,6 +20,7 @@ public enum ApiError {
     GROUP_UNAVAILABLE(409, "Refresh availability and select a consecutive group on one charger."),
     CHECKOUT_EXPIRED(409, "This checkout has expired."),
     CHECKOUT_ENDED(409, "This checkout can no longer be withdrawn."),
+    NO_REMAINING_BOOKINGS(409, "No unstarted bookings remain to cancel. Refresh the order."),
     TOTAL_OVERFLOW(400, "The group fee exceeds the supported amount."),
     NOT_FOUND(404, "This resource is not available."),
     STALE_VERSION(409, "Reload the latest configuration before editing."),

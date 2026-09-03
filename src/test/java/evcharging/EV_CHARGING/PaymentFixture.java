@@ -34,7 +34,7 @@ abstract class PaymentFixture {
     }
 
     private final TimeZone original = TimeZone.getDefault();
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer(EvChargingApplicationTests.POSTGRES)
+    final PostgreSQLContainer postgres = new PostgreSQLContainer(EvChargingApplicationTests.POSTGRES)
             .withDatabaseName("payment_test").withPassword(UUID.randomUUID().toString());
     ConfigurableApplicationContext context;
     JdbcTemplate db;

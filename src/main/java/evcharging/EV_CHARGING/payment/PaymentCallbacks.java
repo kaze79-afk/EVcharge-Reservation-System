@@ -48,22 +48,39 @@ class PaymentCallbacks {
             Instant now = Instant.now();
             if (sent.isBefore(now.minusSeconds(300)) || sent.isAfter(now.plusSeconds(30))) return;
             var data = root.path("data");
-            var charge = data.path("charge");
-            if (data.size() != 4 || charge.size() != 4) return;
-            var status = Gateway.Status.valueOf(text(data, "status"));
-            if (!("PAYMENT_" + status).equals(text(root, "type"))) return;
-            var terms = new Gateway.Charge(uuid(charge, "merchantRef"), number(charge, "orderId"),
-                    number(charge, "amountPaise"), text(charge, "currency"));
-            if (!terms.currency().matches("[A-Z]{3}")) return;
-            var payment = new Gateway.Payment(terms, uuid(data, "paymentId"), status,
-                    Instant.parse(text(data, "recordedAt")));
-            receipt = new PaymentResults.Receipt(uuid(root, "eventId"), sent, payment,
+            String type = text(root, "type");
+            Gateway.Evidence observation = "REFUND_SUCCEEDED".equals(type) ? refund(data) : payment(data);
+            if (!type.equals(observation.eventType())) return;
+            receipt = new PaymentResults.Receipt(uuid(root, "eventId"), sent, observation,
                     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
         } catch (JacksonException | IllegalArgumentException | DateTimeParseException malformed) {
             return;
         }
         // Never swallow database or commit failures as malformed input.
         results.receive(receipt);
+    }
+
+    private Gateway.Payment payment(JsonNode data) {
+        var charge = data.path("charge");
+        if (data.size() != 4 || charge.size() != 4) throw new IllegalArgumentException();
+        var status = Gateway.Status.valueOf(text(data, "status"));
+        var terms = new Gateway.Charge(uuid(charge, "merchantRef"), number(charge, "orderId"),
+                number(charge, "amountPaise"), currency(charge));
+        return new Gateway.Payment(terms, uuid(data, "paymentId"), status, Instant.parse(text(data, "recordedAt")));
+    }
+
+    private Gateway.Refund refund(JsonNode data) {
+        var request = data.path("request");
+        if (data.size() != 3 || request.size() != 4) throw new IllegalArgumentException();
+        var terms = new Gateway.ReturnRequest(uuid(request, "merchantRef"), uuid(request, "paymentId"),
+                number(request, "amountPaise"), currency(request));
+        return new Gateway.Refund(terms, uuid(data, "refundId"), Instant.parse(text(data, "recordedAt")));
+    }
+
+    private String currency(JsonNode object) {
+        String code = text(object, "currency");
+        if (!code.matches("[A-Z]{3}")) throw new IllegalArgumentException();
+        return code;
     }
 
     private String text(JsonNode object, String field) {

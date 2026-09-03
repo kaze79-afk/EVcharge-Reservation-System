@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 import evcharging.EV_CHARGING.identity.Actor;
+import evcharging.EV_CHARGING.refund.RefundWorker;
 import evcharging.EV_CHARGING.request.CommandInput;
 import evcharging.EV_CHARGING.request.ReplaySafeCommands;
 import evcharging.EV_CHARGING.request.RequestIds;
@@ -53,7 +54,7 @@ class CheckoutHttpTests {
         context = EvChargingApplicationTests.boot(postgres, inbox, "-", "-");
         db = context.getBean(JdbcTemplate.class);
         base = "http://127.0.0.1:" + context.getEnvironment().getRequiredProperty("local.server.port")
-                + "/api/checkouts";
+                + "/api";
         station = db.queryForObject("""
                 insert into ev_mvp.station(owner_id,name,address,locality,city,pin_code,support_phone,state)
                 values (?,'Test','Road','Park','Pune','411001','1234567890','ACTIVE') returning id
@@ -103,6 +104,10 @@ class CheckoutHttpTests {
     }
 
     private HttpResponse<String> request(User actor, String path, UUID key, String body) throws Exception {
+        return api(actor, "/checkouts" + path, key, body);
+    }
+
+    private HttpResponse<String> api(User actor, String path, UUID key, String body) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20))
                 .header("Authorization", "Bearer " + actor.token());
         if (key != null) builder.header("Idempotency-Key", key.toString());
@@ -286,7 +291,7 @@ class CheckoutHttpTests {
         UUID holdKey = UUID.randomUUID();
         var original = expect(request(driver, "", holdKey, body(group)), 201);
         String path = "/" + original.get("reservationId").asString();
-        expect(request(driver, path + "/pay", UUID.randomUUID(), ""), 403);
+        expect(request(user("STATION_OWNER"), path + "/pay", UUID.randomUUID(), ""), 403);
         expect(request(other, path, null, null), 404);
         expect(request(other, path + "/withdraw", UUID.randomUUID(), ""), 404);
         expect(request(driver, path + "/withdraw", UUID.randomUUID(), "{\"state\":\"CONVERTED\"}"), 400);
@@ -443,5 +448,121 @@ class CheckoutHttpTests {
         expect(hold(driver, group), 409);
         assertThat(count("reservation")).isZero();
         assertThat(count("reservation_item")).isZero();
+    }
+
+    private JsonNode pay(String reservation, UUID key) throws Exception {
+        return expect(request(driver, "/" + reservation + "/pay", key, ""), 200);
+    }
+
+    private JsonNode detail(String id) throws Exception {
+        return expect(api(driver, "/orders/" + id, null, null), 200);
+    }
+
+    @Test
+    void gapThenTwoCancellationsReturnExactlyThreeFees() throws Exception {
+        String reservation = expect(hold(driver, slots.subList(0, 3)), 201).get("reservationId").asString();
+        var payKey = UUID.randomUUID();
+        var paid = pay(reservation, payKey);
+        String id = paid.get("orderId").asString();
+        assertThat(paid.get("paymentState").asString()).isEqualTo("PAID");
+        assertThat(paid.get("paidPaise").asLong()).isEqualTo(15000);
+        expect(request(driver, "/" + reservation + "/withdraw", UUID.randomUUID(), ""), 409);
+        assertThat(detail(id).get("displayState").asString()).isEqualTo("PAID");
+
+        // Simulate a single disruption without implementing PH10 owner operations.
+        assertThat(db.queryForObject("""
+                select ev_mvp.cancel_items(id,'FIXTURE',first_start+interval '30 minutes',first_start+interval '1 hour')
+                from ev_mvp.reservation where id=?
+                """, Integer.class, Long.valueOf(reservation))).isOne();
+        var worker = context.getBean(RefundWorker.class);
+        worker.sweep();
+        var partial = detail(id);
+        assertThat(partial.get("displayState").asString()).isEqualTo("PARTIALLY_REFUNDED");
+        assertThat(partial.get("refundedPaise").asLong()).isEqualTo(5000);
+        var items = partial.get("items");
+        assertThat(items.size()).isEqualTo(3);
+        assertThat(items.get(0).get("state").asString()).isEqualTo("BOOKED");
+        assertThat(items.get(1).get("state").asString()).isEqualTo("CANCELLED");
+        assertThat(items.get(1).get("refundState").asString()).isEqualTo("SUCCEEDED");
+        assertThat(items.get(2).get("state").asString()).isEqualTo("BOOKED");
+        var path = "/orders/" + id + "/cancel-remaining";
+        expect(api(driver, path, UUID.randomUUID(), "{\"itemId\":1}"), 400);
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        var barrier = new CyclicBarrier(2);
+        UUID winner;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return api(driver, path, first, "");
+            });
+            var b = pool.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return api(driver, path, second, "");
+            });
+            var left = a.get(25, TimeUnit.SECONDS);
+            var right = b.get(25, TimeUnit.SECONDS);
+            assertThat(List.of(left.statusCode(), right.statusCode())).containsExactlyInAnyOrder(200, 409);
+            assertThat(expect(left.statusCode() == 409 ? left : right, 409).get("code").asString())
+                    .isEqualTo("NO_REMAINING_BOOKINGS");
+            winner = left.statusCode() == 200 ? first : second;
+        }
+        var pending = pay(reservation, payKey);
+        assertThat(pending.get("displayState").asString()).isEqualTo("REFUND_PENDING");
+        assertThat(pending.get("refundedPaise").asLong()).isEqualTo(5000);
+        assertThat(pending.get("outstandingPaise").asLong()).isEqualTo(10000);
+        worker.sweep();
+        var complete = expect(api(driver, path, winner, ""), 200);
+        assertThat(complete.get("paymentState").asString()).isEqualTo("PAID");
+        assertThat(complete.get("displayState").asString()).isEqualTo("REFUNDED");
+        assertThat(complete.get("refundedPaise").asLong()).isEqualTo(15000);
+        assertThat(complete.get("outstandingPaise").asLong()).isZero();
+        assertThat(db.queryForObject("""
+                select count(*)=3 and sum(amount_paise)=15000 from ev_mock.refund
+                where payment_id=(select payment_id from ev_mock.payment where order_id=?)
+                """, Boolean.class, Long.valueOf(id))).isTrue();
+        assertThat(db.queryForObject("""
+                select count(*) from ev_mvp.refund r join ev_mvp.outbox w on w.refund_id=r.id
+                where r.order_id=? and r.state='SUCCEEDED' and w.done_at is not null
+                """, Integer.class, Long.valueOf(id))).isEqualTo(3);
+    }
+
+    @Test
+    void privateHistoryAndPayRejectForeignAndBrowserClaims() throws Exception {
+        var other = user("DRIVER");
+        String reservation = expect(hold(driver, slots.subList(0, 1)), 201).get("reservationId").asString();
+        var path = "/" + reservation + "/pay";
+        expect(request(other, path, UUID.randomUUID(), ""), 404);
+        expect(request(driver, path, null, ""), 400);
+        expect(request(driver, path, UUID.randomUUID(), "{\"success\":true}"), 400);
+        expect(request(driver, path + "?success=true", null, null), 403);
+        assertThat(orderCount()).isZero();
+        var key = UUID.randomUUID();
+        var order = pay(reservation, key);
+        String id = order.get("orderId").asString();
+        assertThat(order.has("merchantRef")).isFalse();
+        assertThat(order.has("gatewayPaymentId")).isFalse();
+        expect(api(other, "/orders/" + id, null, null), 404);
+        expect(api(other, "/orders/" + id + "/cancel-remaining", UUID.randomUUID(), ""), 404);
+        assertThat(expect(api(other, "/orders", null, null), 200).get("orders").size()).isZero();
+        assertThat(expect(api(driver, "/orders", null, null), 200).get("orders").get(0)
+                .get("orderId").asString()).isEqualTo(id);
+        assertThat(expect(api(driver, "/orders?before=" + id, null, null), 200).get("orders").size()).isZero();
+        expect(api(driver, "/orders?before=0", null, null), 400);
+        expect(request(driver, path + "?success=false", null, null), 403);
+        assertThat(pay(reservation, UUID.randomUUID()).get("orderId").asString()).isEqualTo(id);
+        assertThat(detail(id).get("paymentState").asString()).isEqualTo("PAID");
+        assertThat(orderCount()).isOne();
+        db.update("insert into ev_mvp.user_role values (?, 'STATION_OWNER')", driver.id());
+        db.update("delete from ev_mvp.user_role where user_id=? and role='DRIVER'", driver.id());
+        expect(request(driver, path, key, ""), 403);
+        expect(api(driver, "/orders/" + id, null, null), 403);
+    }
+
+    private int orderCount() {
+        return db.queryForObject("""
+                select count(*) from ev_mvp.payment_order o join ev_mvp.reservation r on r.id=o.reservation_id
+                where r.driver_id=?
+                """, Integer.class, driver.id());
     }
 }

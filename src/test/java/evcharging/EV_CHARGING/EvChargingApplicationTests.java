@@ -79,6 +79,7 @@ class EvChargingApplicationTests {
                                                String... options) {
         var args = new java.util.ArrayList<>(List.of("--spring.profiles.active=test", "--server.port=0",
                 "--evcharge.payment.cron=-",
+                "--evcharge.refund.cron=-",
                 "--evcharge.expiry.cron=" + expiryCron,
                 "--evcharge.calendar.cron=" + cron,
                 "--evcharge.mail-directory=" + inbox,

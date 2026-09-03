@@ -9,12 +9,15 @@ import org.springframework.stereotype.Service;
 
 @Service
 class PaymentResults {
-    record Receipt(UUID id, Instant sentAt, Gateway.Payment payment, String hash) {}
+    record Receipt(UUID id, Instant sentAt, Gateway.Evidence data, String hash) {}
 
     private final CommandTransactions transactions;
     private final PaymentEvidence evidence;
 
-    PaymentResults(CommandTransactions transactions, PaymentEvidence evidence) {
+    private final RefundSignal refunds;
+
+    PaymentResults(CommandTransactions transactions, PaymentEvidence evidence, RefundSignal refunds) {
+        this.refunds = refunds;
         this.transactions = transactions;
         this.evidence = evidence;
     }
@@ -22,7 +25,10 @@ class PaymentResults {
     void receive(Receipt receipt) {
         transactions.execute(() -> {
             if (evidence.claim(receipt)) {
-                String outcome = decide(receipt.payment().charge().merchantRef(), receipt.payment(), receipt.sentAt());
+                String outcome = switch (receipt.data()) {
+                    case Gateway.Payment payment -> decide(payment.charge().merchantRef(), payment, receipt.sentAt());
+                    case Gateway.Refund refund -> refunds.received(refund, receipt.sentAt());
+                };
                 evidence.finish(receipt.id(), outcome);
             }
             return null;

@@ -28,13 +28,14 @@ class PaymentEvidence {
 
     boolean claim(PaymentResults.Receipt receipt) {
         String id = receipt.id().toString();
-        var payment = receipt.payment();
+        var data = receipt.data();
+        String kind = data instanceof Gateway.Payment ? "payment" : "refund";
         int inserted = db.sql("""
                 insert into ev_mvp.gateway_event(event_id,event_type,object_ref,body_hash,outcome,detail)
-                values (?,?,?,?,'IGNORED',jsonb_build_object('payment',?::jsonb,'sentAt',?::text))
+                values (?,?,?,?,'IGNORED',jsonb_build_object(?::text,?::jsonb,'sentAt',?::text))
                 on conflict (event_id) do nothing
-                """).params(id, "PAYMENT_" + payment.status(), payment.charge().merchantRef().toString(),
-                receipt.hash(), json.writeValueAsString(payment), receipt.sentAt().toString()).update();
+                """).params(id, data.eventType(), data.reference().toString(),
+                receipt.hash(), kind, json.writeValueAsString(data), receipt.sentAt().toString()).update();
         if (inserted == 1) return true;
 
         // A competing insert may have committed while the previous statement waited.
@@ -44,8 +45,8 @@ class PaymentEvidence {
             db.sql("""
                     insert into ev_mvp.audit_event(event_type,resource_type,resource_id,detail)
                     values ('EVENT_BODY_CHANGED','GATEWAY_EVENT',?,
-                        jsonb_build_object('newHash',?::text,'payment',?::jsonb))
-                    """).params(id, receipt.hash(), json.writeValueAsString(payment)).update();
+                        jsonb_build_object('newHash',?::text,?::text,?::jsonb))
+                    """).params(id, receipt.hash(), kind, json.writeValueAsString(data)).update();
         }
         return false;
     }
