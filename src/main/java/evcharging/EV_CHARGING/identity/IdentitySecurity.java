@@ -139,7 +139,7 @@ class IdentitySecurity {
                                 "/api/owner/stations/*/activate", "/api/owner/stations/*/chargers/*/activate",
                                 "/api/owner/stations/*/chargers").hasRole("STATION_OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/owner/stations/*",
-                                "/api/owner/stations/*/service",
+                                "/api/owner/stations/*/service", "/api/owner/stations/*/report",
                                 "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
                         .requestMatchers(HttpMethod.PUT, "/api/owner/stations/*",
                                 "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
