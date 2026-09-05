@@ -134,9 +134,12 @@ class IdentitySecurity {
                                 "/api/stations/*/chargers/*/intervals",
                                 "/api/stations/*/chargers/*/intervals/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/owner/stations",
+                                "/api/owner/stations/*/changes/preview", "/api/owner/stations/*/changes",
+                                "/api/owner/stations/*/restrictions/*/lift",
                                 "/api/owner/stations/*/activate", "/api/owner/stations/*/chargers/*/activate",
                                 "/api/owner/stations/*/chargers").hasRole("STATION_OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/owner/stations/*",
+                                "/api/owner/stations/*/service",
                                 "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")
                         .requestMatchers(HttpMethod.PUT, "/api/owner/stations/*",
                                 "/api/owner/stations/*/chargers/*").hasRole("STATION_OWNER")

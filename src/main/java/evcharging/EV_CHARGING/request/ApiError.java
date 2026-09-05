@@ -24,6 +24,7 @@ public enum ApiError {
     TOTAL_OVERFLOW(400, "The group fee exceeds the supported amount."),
     NOT_FOUND(404, "This resource is not available."),
     STALE_VERSION(409, "Reload the latest configuration before editing."),
+    IMPACT_CHANGED(409, "Preview the service change again before confirming."),
     DUPLICATE_CODE(409, "This physical code already exists at the station."),
     INVALID_KEY(400, "Supply one UUID in the Idempotency-Key header."),
     KEY_REUSED(409, "Use a new key for a changed request."),
