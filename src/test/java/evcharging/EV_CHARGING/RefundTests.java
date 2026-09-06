@@ -256,4 +256,32 @@ class RefundTests extends PaymentFixture {
         assertThat(db.queryForObject("select refunded_paise from ev_mvp.order_status where order_id=?",
                 Long.class, order.id())).isEqualTo(5001);
     }
+
+    @Test
+    void restartAfterClaimBeforeDispatch() throws Exception {
+        var request = oneCancelled();
+        runProcess("claim");
+        assertThat(gateway.lookupRefund(request.merchantRef())).isEmpty();
+        assertThat(db.queryForObject("""
+                select w.lease_token is not null from ev_mvp.outbox w join ev_mvp.refund r on r.id=w.refund_id
+                where r.merchant_ref=?
+                """,Boolean.class,request.merchantRef())).isTrue();
+        ready(request);
+        worker().sweep();
+        settled(request);
+    }
+
+    @Test
+    void disputedLineAndSuccessfulSibling() {
+        var expected = oneCancelled();
+        provider(MockGateway.Mode.CAPTURE).refund(new Gateway.ReturnRequest(expected.merchantRef(),
+                expected.paymentId(),5000,"INR"));
+        context.publishEvent(delayed.removeLast());
+        db.queryForObject("select ev_mvp.cancel_remaining(?,?)",Integer.class,driver.id(),reservation);
+        worker().sweep();
+        assertThat(db.queryForObject("""
+                select display_state='REFUND_REVIEW' and outstanding_paise=5001 and refunded_paise=5001
+                from ev_mvp.order_status where reservation_id=?
+                """,Boolean.class,reservation)).isTrue();
+    }
 }

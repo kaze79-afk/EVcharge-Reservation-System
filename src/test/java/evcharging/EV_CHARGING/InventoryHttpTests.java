@@ -278,4 +278,17 @@ class InventoryHttpTests {
         assertThat(direct.size()).isOne();
         assertThat(direct.get(0)).isEqualTo(slots.get(0));
     }
+
+    @Test
+    void equalFeePaginationIsStable() throws Exception {
+        var ids = List.of(station("Equal A"),station("Equal B"),station("Equal C"));
+        for (long id : ids) fill(charger(id,24));
+        for (int pass=0;pass<2;pass++) {
+            for (int i=0;i<3;i++) {
+                var result = get("?q=Equal&date="+today.plusDays(1)+"&sort=FEE&page="+i+"&size=1",200);
+                assertThat(result.at("/matches/0/station/stationId").asString()).isEqualTo(ids.get(i).toString());
+                assertThat(result.toString()).doesNotContain("driverId","ownerId","email");
+            }
+        }
+    }
 }

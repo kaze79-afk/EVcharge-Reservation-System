@@ -15,8 +15,8 @@ final class StationInputs {
     record Activation(@NotNull @PositiveOrZero @JsonDeserialize(using = WholeNumber.class) Long version) {}
 
     record Site(@NotBlank String name, @NotBlank String address, @NotBlank String locality,
-                @NotBlank String city, @NotNull @Pattern(regexp = "[1-9][0-9]{5}") String pinCode,
-                @NotNull @Pattern(regexp = "[+]?[0-9]{7,15}") String supportPhone,
+                @NotBlank String city, @NotNull @Pattern(regexp = "[0-9]{6}") String pinCode,
+                @NotNull @Pattern(regexp = "[+]?[0-9]([ -]?[0-9]){6,14}") String supportPhone,
                 @PositiveOrZero @JsonDeserialize(using = WholeNumber.class) Long version) {
         Map<String, Object> fields() {
             return Map.of("name", name, "address", address, "locality", locality, "city", city,

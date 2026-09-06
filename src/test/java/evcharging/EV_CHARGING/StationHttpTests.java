@@ -92,6 +92,17 @@ class StationHttpTests {
         return json.readTree(response.body());
     }
 
+    @Test
+    void contactTextRoundTripsAcrossTwoSites() throws Exception {
+        for (String phone : List.of("+919876543210", "+91 98765-43210")) {
+            String body = SITE.replace("411001", "012345").replace("+919876543210", phone);
+            String path = "/" + call(owner, "POST", "", body, 201).get("id").asString();
+            var saved = call(owner, "GET", path, "", 200);
+            assertThat(saved.get("pinCode").asString()).isEqualTo("012345");
+            assertThat(saved.get("supportPhone").asString()).isEqualTo(phone);
+        }
+    }
+
     private String site() throws Exception {
         var station = call(owner, "POST", "", SITE, 201);
         assertThat(station.get("state").asString()).isEqualTo("DRAFT");
@@ -266,5 +277,14 @@ class StationHttpTests {
                 Integer.class, Long.parseLong(active.get("id").asString()))).isEqualTo(384);
         var empty = call(owner, "POST", site + "/chargers", UNIT.replace("47,0", "").replace("B1", "B2"), 201);
         call(owner, "POST", site + "/chargers/" + empty.get("id").asString() + activate, body, 409);
+    }
+
+    @Test
+    void invalidContactAndLocationCannotCreate() throws Exception {
+        for (var invalid : List.of(SITE.replace("Pune"," "),SITE.replace("411001","0a1001"),
+                SITE.replace("+919876543210","12-34"),SITE.replace("{","{\"zone\":\"UTC\","))) {
+            call(owner,"POST","",invalid,400);
+        }
+        call(owner,"POST",site()+"/chargers",UNIT.replace("7.50","-1"),400);
     }
 }

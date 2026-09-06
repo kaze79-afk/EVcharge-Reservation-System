@@ -171,10 +171,19 @@ class CheckoutHttpTests {
 
     @Test
     void fiftyDriversOneWinner() throws Exception {
-        var users = java.util.stream.IntStream.range(0, 50).mapToObj(i -> user("DRIVER")).toList();
-        var results = race(users, java.util.Collections.nCopies(50, List.of(slots.getFirst())));
+        singleWinner(50);
+    }
+
+    @Test
+    void twentyFourEligibleDriversOneClaim() throws Exception {
+        singleWinner(24);
+    }
+
+    private void singleWinner(int size) throws Exception {
+        var users = java.util.stream.IntStream.range(0, size).mapToObj(i -> user("DRIVER")).toList();
+        var results = race(users, java.util.Collections.nCopies(size, List.of(slots.getFirst())));
         assertThat(results).filteredOn(r -> r.statusCode() == 201).hasSize(1);
-        assertThat(results).filteredOn(r -> r.statusCode() == 409).hasSize(49)
+        assertThat(results).filteredOn(r -> r.statusCode() == 409).hasSize(size - 1)
                 .allSatisfy(r -> assertThat(json.readTree(r.body()).get("code").asString()).isEqualTo("GROUP_UNAVAILABLE"));
         assertThat(count("reservation")).isOne();
         assertThat(count("reservation_item")).isOne();

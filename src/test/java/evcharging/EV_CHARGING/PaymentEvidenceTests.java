@@ -58,6 +58,7 @@ class PaymentEvidenceTests extends PaymentFixture {
         context.publishEvent(sign(valid.body().replace("evcharge-mock", "foreign-provider")));
         context.publishEvent(sign(valid.body().replace("PAYMENT_CAPTURED", "PAYMENT_DECLINED")));
         context.publishEvent(sign(valid.body().replace("10002", "10002.5")));
+        context.publishEvent(sign(valid.body().replace("\"paymentId\"", "\"missing\"")));
         context.publishEvent(sign(valid.body().replaceFirst("\"sentAt\":\"[^\"]+\"", "\"sentAt\":\"1970-01-01T00:00:00Z\"")));
         context.publishEvent(new SignedCallback(valid.body() + " ", valid.signature()));
         context.publishEvent(new SignedCallback(valid.body(), "00".repeat(32)));
@@ -153,6 +154,7 @@ class PaymentEvidenceTests extends PaymentFixture {
         var ref = order.merchantRef();
         for (var mismatch : List.of(new Gateway.Charge(UUID.randomUUID(), order.orderId(), 10002, "INR"),
                 new Gateway.Charge(ref, order.orderId(), 1, "INR"),
+                new Gateway.Charge(ref, order.orderId(), 10003, "INR"),
                 new Gateway.Charge(ref, order.orderId(), 10002, "USD"),
                 new Gateway.Charge(ref, order.orderId()+1, 10002, "INR"))) {
             var id = UUID.randomUUID();
@@ -317,5 +319,54 @@ class PaymentEvidenceTests extends PaymentFixture {
         assertThat(outcome(id)).isEqualTo("APPLIED");
         assertThat(state()).isEqualTo("PAID");
         items(reservation, "EXPIRED", 2);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={-1,0,1})
+    void lookupAtFinalMicrosecond(int offset) {
+        var payment = lostCallback(startOrder());
+        db.update("""
+                update public.payment_clock set decision=(select expires_at+?*interval '1 microsecond'
+                from ev_mvp.reservation where id=?)
+                """, offset, reservation);
+        worker().check(payment.charge().merchantRef());
+        assertThat(state()).isEqualTo("PAID");
+        items(reservation,offset<0 ? "BOOKED" : "EXPIRED",offset<0 ? 0 : 2);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void allInvalidatedBeforeEvidence(boolean success) throws Exception {
+        var order = startOrder();
+        assertThat(db.queryForObject("select ev_mvp.cancel_items(?,'CLOSURE')",Integer.class,reservation)).isEqualTo(2);
+        context.publishEvent(event(UUID.randomUUID(),new Gateway.Payment(order,UUID.randomUUID(),
+                success ? Gateway.Status.CAPTURED : Gateway.Status.DECLINED,Instant.now())));
+        items(reservation,"CANCELLED",success ? 2 : 0);
+        assertThat(state()).isEqualTo(success ? "PAID" : "FAILED");
+    }
+
+    @Test
+    void callbackAndTwoLookupsWithStaleDecline() throws Exception {
+        var payment = lostCallback(startOrder());
+        var callback = event(UUID.randomUUID(), payment);
+        var decline = event(UUID.randomUUID(), new Gateway.Payment(payment.charge(),payment.paymentId(),
+                Gateway.Status.DECLINED,payment.recordedAt()));
+        var gate = new java.util.concurrent.CyclicBarrier(3);
+        try (var workers = Executors.newFixedThreadPool(3)) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+            for (int i=0; i<3; i++) {
+                boolean signed = i==0;
+                tasks.add(workers.submit(() -> {
+                    gate.await(5,TimeUnit.SECONDS);
+                    if (signed) context.publishEvent(callback);
+                    else worker().check(payment.charge().merchantRef());
+                    return true;
+                }));
+            }
+            for (var task : tasks) task.get(15,TimeUnit.SECONDS);
+        }
+        context.publishEvent(decline);
+        assertThat(state()).isEqualTo("PAID");
+        items(reservation,"BOOKED",0);
     }
 }

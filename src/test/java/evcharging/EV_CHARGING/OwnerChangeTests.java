@@ -31,6 +31,8 @@ class OwnerChangeTests extends PaymentFixture {
 
     @BeforeEach
     void signIn() {
+        // Other tests leave synthetic obligations without provider records. Keep them out of this case's batch.
+        db.update("update ev_mvp.outbox set next_run_at='infinity' where done_at is null");
         station = db.queryForObject("select station_id from ev_mvp.charger where id=?", Long.class, charger);
         owner = token(db.queryForObject("select owner_id from ev_mvp.station where id=?", Long.class, station));
         base = "http://127.0.0.1:" + context.getEnvironment().getRequiredProperty("local.server.port")
@@ -452,5 +454,85 @@ class OwnerChangeTests extends PaymentFixture {
         assertThat(call("/service", null, 200).at("/facts/outstandingPaise").asLong()).isZero();
         capture();
         assertThat(call("/service", null, 200).at("/facts/outstandingPaise").asLong()).isEqualTo(10002);
+    }
+
+    @Test
+    void pauseWaitsForHoldAndPreservesIt() throws Exception {
+        driverWins(block("PAUSE_SALES"), this::extraHold);
+        apply(block("PAUSE_SALES"));
+        assertThat(db.queryForObject("select count(*) from ev_mvp.reservation_item where charger_id=? and state='ON_HOLD'",
+                Integer.class,charger)).isEqualTo(3);
+    }
+
+    @Test
+    void waitingHoldCannotCrossPause() throws Exception {
+        boolean rejected = ownerWins(block("PAUSE_SALES"), () -> {
+            try {
+                extraHold();
+                return false;
+            } catch (org.springframework.dao.DataAccessException expected) {
+                return expected.getMostSpecificCause().getMessage().contains("Unavailable");
+            }
+        });
+        assertThat(rejected).isTrue();
+        states("ON_HOLD","ON_HOLD");
+    }
+
+    @Test
+    void firstPayVersusClosureBothOrders() throws Exception {
+        driverWins(block("OUTAGE"),this::startPay);
+        assertThat(preview(block("OUTAGE")).at("/impact/payStartedItems").asInt()).isEqualTo(2);
+        apply(block("OUTAGE"));
+        capture();
+        states("CANCELLED","CANCELLED");
+        assertThat(call("/service",null,200).at("/facts/outstandingPaise").asLong()).isEqualTo(10002);
+        // Lift, create a new checkout and force the other ordering.
+        String id = call("/service",null,200).at("/restrictions/0/id").asString();
+        call("/restrictions/"+id+"/lift","{\"version\":0}",200);
+        reservation = extraHold();
+        boolean rejected = ownerWins(block("OUTAGE"), () -> {
+            try {
+                startPay();
+                return false;
+            } catch (org.springframework.dao.DataAccessException expected) {
+                return expected.getMostSpecificCause().getMessage().contains("eligible");
+            }
+        });
+        assertThat(rejected).isTrue();
+        states("CANCELLED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"CCS2,AC,60","Type2,DC,60","CCS2,DC,55"})
+    void equipmentLossAcrossPaymentStates(String connector, String supply, int power) throws Exception {
+        payments.pay(driver,key(),reservation);
+        long paid = reservation;
+        reservation = extraHold();
+        startPay();
+        long unpaid = db.queryForObject("""
+                select ev_mvp.hold_slots(?,?,array(select id from ev_mvp.availability_interval
+                  where charger_id=? order by starts_at limit 1 offset 105),4)
+                """,Long.class,driver.id(),charger,charger);
+        apply(unit("EQUIPMENT",4,",\"connector\":\""+connector+"\",\"supply\":\""+supply+"\",\"maxKw\":"+power));
+        states("CANCELLED");
+        capture();
+        reservation = paid;
+        states("CANCELLED","CANCELLED");
+        reservation = unpaid;
+        states("CANCELLED");
+        assertThat(call("/service",null,200).at("/facts/outstandingPaise").asLong()).isEqualTo(15003);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void retirementBlocksActivationAndCreation(boolean create) throws Exception {
+        String body = """
+                {"physicalCode":"Z","label":"Later","connector":"CCS2","supply":"DC",
+                 "maxKw":60,"feePaise":5000,"tariffPaisePerKwh":1800,"ticks":[1]}
+                """;
+        String path = create ? "/chargers" : "/chargers/"+call("/chargers",body,201).get("id").asString()+"/activate";
+        ownerWins(site("RETIRE_HONOR",0), () -> call(path,create ? body : "{\"version\":0}",409));
+        assertThat(db.queryForObject("select count(*) from ev_mvp.charger where station_id=? and state in ('ACTIVE','DRAFT')",
+                Integer.class, station)).isZero();
     }
 }

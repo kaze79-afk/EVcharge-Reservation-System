@@ -173,7 +173,7 @@ class IdentityHttpTests {
     @Test
     void proofExpiryReplayAndResend() throws Exception {
         String email = "proof@example.test";
-        assertThat(register(email, "owner").statusCode()).isEqualTo(201);
+        assertThat(register(" PROOF@example.test ", "owner").statusCode()).isEqualTo(201);
         assertThat(login(email).statusCode()).isEqualTo(401);
         String old = readProof(email);
         assertThat(db.update("""
@@ -181,7 +181,7 @@ class IdentityHttpTests {
                 where user_id=(select id from ev_mvp.app_user where email=?) and token_hash<>?
                 """, email, old)).isOne();
         assertThat(verify(old)).isEqualTo(400);
-        assertThat(post("resend", credentials(email), null).statusCode()).isEqualTo(204);
+        assertThat(post("resend", credentials(" Proof@example.test "), null).statusCode()).isEqualTo(204);
         String proof = readProof(email);
         assertThat(verify(proof)).isEqualTo(204);
         assertThat(verify(proof)).isEqualTo(400);
@@ -335,5 +335,53 @@ class IdentityHttpTests {
             assertThat(post("refresh", "", cookie(winner, "__Host-refresh")).statusCode()).isEqualTo(401);
             assertThat(post("refresh", "", independent).statusCode()).isEqualTo(200);
         }
+    }
+
+    private List<Integer> simultaneous(Callable<Integer> first, Callable<Integer> second) throws Exception {
+        var gate = new CyclicBarrier(2);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var left = workers.submit(() -> { gate.await(5,TimeUnit.SECONDS); return first.call(); });
+            var right = workers.submit(() -> { gate.await(5,TimeUnit.SECONDS); return second.call(); });
+            return List.of(left.get(20,TimeUnit.SECONDS),right.get(20,TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void concurrentRegistrationAndProofConsumption() throws Exception {
+        String email = "same@example.test";
+        assertThat(simultaneous(() -> register(email,"driver").statusCode(),
+                () -> register(" SAME@example.test ","owner").statusCode())).containsExactlyInAnyOrder(201,409);
+        assertThat(db.queryForObject("""
+                select count(*) from ev_mvp.app_user u join ev_mvp.user_role r on u.id=r.user_id where email=?
+                """, Integer.class,email)).isOne();
+        String proof = readProof(email);
+        assertThat(verify("x".repeat(43))).isEqualTo(400);
+        assertThat(simultaneous(() -> verify(proof), () -> verify(proof))).containsExactlyInAnyOrder(204,400);
+        assertThat(verify(proof)).isEqualTo(400);
+    }
+
+    @Test
+    void invalidRegistrationAndAccountIsolation() throws Exception {
+        for (String input : List.of(credentials("bad"),credentials("invalid@example.test").replace("a long test password","short"),
+                credentials("invalid@example.test").replace("a long test password","a".repeat(129)))) {
+            var response = post("register/owner",input.replace("{","{\"displayName\":\"Test\","),null);
+            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(response.body()).doesNotContain("password","short");
+        }
+        assertThat(login("invalid@example.test").statusCode()).isEqualTo(401);
+        for (String role : List.of("owner","driver")) {
+            var response = signedIn("salt-"+role+"@example.test",role);
+            var profile = me(access(response));
+            assertThat(profile.statusCode()).isEqualTo(200);
+            assertThat(profile.body()).contains(role.equals("driver") ? "DRIVER" : "STATION_OWNER")
+                    .doesNotContain("password", "refresh", "proof");
+            assertThat(post("logout","",cookie(response,"__Host-refresh")).statusCode()).isEqualTo(204);
+            assertThat(me(access(response)).statusCode()).isEqualTo(200);
+        }
+        assertThat(db.queryForObject("select count(distinct password_hash) from ev_mvp.app_user where email like 'salt-%'",
+                Integer.class)).isEqualTo(2);
+        var preflight = send(request("/auth/refresh").header("Origin","https://foreign.invalid")
+                .header("Access-Control-Request-Method","POST").method("OPTIONS",HttpRequest.BodyPublishers.noBody()));
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
     }
 }

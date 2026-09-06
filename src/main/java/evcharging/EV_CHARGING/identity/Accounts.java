@@ -30,16 +30,20 @@ class Accounts {
         VerificationMail mailbox = mailbox();
         String hash = passwords.encode(form.password());
         String proof = Credentials.generate();
-        tx.executeWithoutResult(status -> {
-            long id = db.sql("""
+        record Registered(long id, String email) {}
+        String recipient = tx.execute(status -> {
+            var registered = db.sql("""
                     insert into ev_mvp.app_user(email, password_hash, display_name, phone)
-                    values(lower(btrim(?)), ?, ?, ?) on conflict do nothing returning id
+                    values(lower(btrim(?)), ?, ?, ?) on conflict do nothing returning id, email
                     """).params(form.email(), hash, form.displayName().strip(), form.phone())
-                    .query(Long.class).optional().orElseThrow(() -> new Failure(EMAIL_TAKEN));
+                    .query((row, index) -> new Registered(row.getLong(1), row.getString(2)))
+                    .optional().orElseThrow(() -> new Failure(EMAIL_TAKEN));
+            long id = registered.id();
             db.sql("insert into ev_mvp.user_role(user_id, role) values(?, ?)").params(id, role).update();
             saveProof(id, proof);
+            return registered.email();
         });
-        mailbox.deliver(form.email(), proof);
+        mailbox.deliver(recipient, proof);
     }
 
     private VerificationMail mailbox() {
@@ -59,16 +63,17 @@ class Accounts {
         var mailbox = mailbox();
         long id = authenticate(form);
         String proof = Credentials.generate();
-        tx.executeWithoutResult(status -> {
-            db.sql("""
-                    select id from ev_mvp.app_user where id=? and verified_at is null
+        String recipient = tx.execute(status -> {
+            String email = db.sql("""
+                    select email from ev_mvp.app_user where id=? and verified_at is null
                     and disabled_at is null for update
-                    """).param(id).query(Long.class).optional().orElseThrow(() -> new Failure(INVALID_PROOF));
+                    """).param(id).query(String.class).optional().orElseThrow(() -> new Failure(INVALID_PROOF));
             db.sql("update ev_mvp.email_verification set used_at=clock_timestamp() where user_id=? and used_at is null")
                     .param(id).update();
             saveProof(id, proof);
+            return email;
         });
-        mailbox.deliver(form.email(), proof);
+        mailbox.deliver(recipient, proof);
     }
 
     void verify(String proof) {

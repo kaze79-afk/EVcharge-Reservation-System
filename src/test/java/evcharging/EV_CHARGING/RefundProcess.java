@@ -16,10 +16,16 @@ public class RefundProcess {
         String password = Objects.requireNonNull(System.getenv("REFUND_TEST_PASSWORD"));
         try (var app = EvChargingApplication.start("--spring.profiles.active=test", "--server.port=0",
                 "--evcharge.expiry.cron=-", "--evcharge.calendar.cron=-", "--evcharge.payment.cron=-",
+                "--evcharge.elapsed.cron=-", "--evcharge.prune.cron=-",
                 "--evcharge.refund.cron=-", "--evcharge.mail-directory=target/test-mail",
                 "--spring.datasource.url=" + url, "--spring.datasource.username=" + user,
                 "--spring.datasource.password=" + password, "--spring.flyway.url=" + url,
                 "--spring.flyway.user=" + user, "--spring.flyway.password=" + password)) {
+            if ("claim".equals(args[0])) {
+                app.getBean(org.springframework.jdbc.core.JdbcTemplate.class)
+                        .queryForList("select id from ev_mvp.claim_returns(100)");
+                return;
+            }
             if ("interrupt".equals(args[0])) {
                 app.addApplicationListener(event -> {
                     if (event instanceof PayloadApplicationEvent<?> payload
