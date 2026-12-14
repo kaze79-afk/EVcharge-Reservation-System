@@ -9,6 +9,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class EdgeFlowTests extends FlowFixture {
     @Test
+    void unsupportedContentTypeReturnsCorrelatedTransportError() throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/checkouts"))
+                .timeout(java.time.Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + driver)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Content-Type", "text/plain")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(json.writeValueAsString(selection(slots))))
+                .build();
+        var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(415);
+        var error = json.readTree(response.body());
+        assertThat(error.get("code").asString()).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
+        assertThat(response.headers().firstValue("X-Correlation-ID"))
+                .contains(error.get("correlationId").asString());
+        assertThat(db.queryForObject("select count(*) from ev_mvp.reservation where charger_id=?",
+                Integer.class, charger)).isZero();
+        assertThat(api(driver, "/me", null, 200).get("id").asString()).isNotBlank();
+    }
+
+    @Test
     void signedDuplicateAfterSettlementAndForeignKeyReplay() throws Exception {
         String path = hold(driver,slots);
         UUID pay = UUID.randomUUID();

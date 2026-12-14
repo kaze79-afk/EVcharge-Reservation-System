@@ -32,6 +32,7 @@ public enum ApiError {
     RETRY_EXHAUSTED(503, "Retry this action later with the same key."),
     INTERNAL_ERROR(500, "The request could not be completed."),
     INVALID_REQUEST(400, "Check the request fields."),
+    UNSUPPORTED_MEDIA_TYPE(415, "Send the request body as application/json."),
     INVALID_PROOF(400, "Request a new verification email."),
     UNAUTHENTICATED(401, "Sign in again."),
     FORBIDDEN(403, "Access denied."),
@@ -80,6 +81,11 @@ public enum ApiError {
 
 @RestControllerAdvice
 class ApiAdvice {
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ApiError.Body> unsupportedMediaType(HttpServletRequest request) {
+        return ResponseEntity.status(415).body(ApiError.UNSUPPORTED_MEDIA_TYPE.body(request));
+    }
+
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
             org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiError.Body> invalid(HttpServletRequest request) {

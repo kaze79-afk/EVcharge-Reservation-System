@@ -10,7 +10,7 @@ Install JDK 25 and start Docker Desktop with Linux containers. Set JAVA_HOME to 
 .\mvnw.cmd -B -ntp clean verify
 ```
 
-The wrapper supplies Maven 3.10.2. Tests create disposable PostgreSQL containers with generated credentials and random ports. No existing development database or local configuration is required. First use needs access to Maven and the container registry. The baseline suite has 192 tests. Inspect target/surefire-reports for actual outcomes. UpgradeTests deliberately tests a refused database connection.
+The wrapper supplies Maven 3.10.2. Tests create disposable PostgreSQL containers with generated credentials and random ports. No existing development database or local configuration is required. First use needs access to Maven and the container registry. The baseline suite has 193 tests. Inspect target/surefire-reports for actual outcomes. UpgradeTests deliberately tests a refused database connection.
 
 ## Demonstration
 
@@ -35,7 +35,7 @@ Flyway applies V1 and V2 with history in public and application objects in ev_mv
 
 GET /api/stations searches public inventory. Authentication starts at GET /api/auth/csrf. Auth POSTs use the returned token in X-XSRF-TOKEN and the accompanying cookie. POST /api/auth/register/driver or /owner with email, password and displayName. Use the private .dev-mail proof at /api/auth/verify and sign in at /api/auth/login. Local email delivery stays on disk. Secure cookies require suitable transport for a browser.
 
-Protected business routes use a bearer token. Mutations require an Idempotency-Key UUID. Keep the same key and request for transport retries. See [FlowFixture](src/test/java/evcharging/EV_CHARGING/FlowFixture.java) for executable signup, activation, search and checkout examples and [JourneyTests](src/test/java/evcharging/EV_CHARGING/JourneyTests.java) for purchase and cancellation.
+JSON body routes require Content-Type application/json. Unsupported formats return HTTP 415 with code UNSUPPORTED_MEDIA_TYPE and a correlation ID. Protected business routes use a bearer token. Mutations require an Idempotency-Key UUID. Keep the same key and request for transport retries. See [FlowFixture](src/test/java/evcharging/EV_CHARGING/FlowFixture.java) for executable signup, activation, search and checkout examples and [JourneyTests](src/test/java/evcharging/EV_CHARGING/JourneyTests.java) for purchase and cancellation.
 
 EVCHARGE_JWT_KEY and EVCHARGE_MOCK_KEY accept separate Base64 values encoding at least 32 random bytes. Local/test can generate ephemeral keys when omitted. Configure stable private values for restart continuity. Default startup requires a JWT key and does not expose mock purchase routes. Keep all credentials out of Git.
 

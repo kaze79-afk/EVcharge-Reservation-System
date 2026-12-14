@@ -71,7 +71,12 @@ class PaymentEvidenceTests extends PaymentFixture {
 
     private Gateway.Payment captured(Gateway.Charge charge) {
         return new Gateway.Payment(charge, UUID.randomUUID(), Gateway.Status.CAPTURED,
-                db.queryForObject("select clock_timestamp()", java.sql.Timestamp.class).toInstant());
+                databaseTime());
+    }
+
+    // Synthetic provider evidence uses the same clock as the durable mock ledger.
+    private Instant databaseTime() {
+        return db.queryForObject("select pg_catalog.clock_timestamp()", java.sql.Timestamp.class).toInstant();
     }
 
     private PaymentReconciliation worker() {
@@ -167,7 +172,7 @@ class PaymentEvidenceTests extends PaymentFixture {
         assertThat(outcome(early)).isEqualTo("REVIEW");
         worker().check(ref);
         context.publishEvent(event(UUID.randomUUID(), new Gateway.Payment(order, UUID.randomUUID(),
-                Gateway.Status.DECLINED, Instant.now())));
+                Gateway.Status.DECLINED, databaseTime())));
         assertThat(state()).isEqualTo("REVIEW");
         items(reservation, "ON_HOLD", 0);
     }
@@ -183,7 +188,7 @@ class PaymentEvidenceTests extends PaymentFixture {
         assertThat(gateway.lookup(order.merchantRef())).isEmpty();
         items(reservation, "ON_HOLD", 0);
         context.publishEvent(event(UUID.randomUUID(), new Gateway.Payment(order, UUID.randomUUID(),
-                Gateway.Status.DECLINED, Instant.now())));
+                Gateway.Status.DECLINED, databaseTime())));
         assertThat(state()).isEqualTo("FAILED");
         items(reservation, "CANCELLED", 0);
         context.publishEvent(event(UUID.randomUUID(), captured(order)));
@@ -339,8 +344,13 @@ class PaymentEvidenceTests extends PaymentFixture {
     void allInvalidatedBeforeEvidence(boolean success) throws Exception {
         var order = startOrder();
         assertThat(db.queryForObject("select ev_mvp.cancel_items(?,'CLOSURE')",Integer.class,reservation)).isEqualTo(2);
-        context.publishEvent(event(UUID.randomUUID(),new Gateway.Payment(order,UUID.randomUUID(),
-                success ? Gateway.Status.CAPTURED : Gateway.Status.DECLINED,Instant.now())));
+        var observed = new Gateway.Payment(order, UUID.randomUUID(),
+                success ? Gateway.Status.CAPTURED : Gateway.Status.DECLINED, databaseTime());
+        var created = db.queryForObject("select created_at from ev_mvp.payment_order where id=?",
+                java.sql.Timestamp.class, order.orderId()).toInstant();
+        assertThat(observed.recordedAt()).as("Fixture evidence must follow database order creation")
+                .isAfterOrEqualTo(created);
+        context.publishEvent(event(UUID.randomUUID(), observed));
         items(reservation,"CANCELLED",success ? 2 : 0);
         assertThat(state()).isEqualTo(success ? "PAID" : "FAILED");
     }
